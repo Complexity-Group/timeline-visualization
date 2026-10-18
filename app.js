@@ -157,12 +157,16 @@ function createYearDate(year) {
   return date;
 }
 
+function formatYearNumber(year) {
+  return Math.abs(year) >= 10000 ? year.toLocaleString("en-US") : String(year);
+}
+
 function yearDateInfo(year) {
   const isBce = year < 0;
   return {
     date: createYearDate(year),
     isBce,
-    raw: isBce ? Math.abs(year) + " BCE" : String(year)
+    raw: isBce ? formatYearNumber(Math.abs(year)) + " BCE" : formatYearNumber(year)
   };
 }
 
@@ -1267,9 +1271,11 @@ function renderTimeline(data) {
   scheduleInitialTopTimelineScroll();
 
   attachTrendClickHandler(trendTimelineInstance);
+  trendTimelineInstance.on("changed", scheduleTimelineAxisYearFormatting);
   trendTimelineInstance.on("changed", scheduleTrendEndpointAnchoring);
   trendTimelineInstance.on("rangechanged", function () {
     updateShareUrl();
+    scheduleTimelineAxisYearFormatting();
     scheduleTrendEndpointAnchoring();
   });
   scheduleTrendEndpointAnchoring();
@@ -1290,6 +1296,11 @@ function renderTimeline(data) {
 
   syncTimelineWindows([trendTimelineInstance, paradigmTimelineInstance, adjustmentTimelineInstance]);
 
+  paradigmTimelineInstance.on("changed", scheduleTimelineAxisYearFormatting);
+  paradigmTimelineInstance.on("rangechanged", scheduleTimelineAxisYearFormatting);
+  adjustmentTimelineInstance.on("changed", scheduleTimelineAxisYearFormatting);
+  adjustmentTimelineInstance.on("rangechanged", scheduleTimelineAxisYearFormatting);
+
   paradigmTimelineInstance.on("changed", scheduleDefaultTimelineRangeTitleLayout);
   paradigmTimelineInstance.on("rangechanged", scheduleDefaultTimelineRangeTitleLayout);
   adjustmentTimelineInstance.on("changed", scheduleDefaultTimelineRangeTitleLayout);
@@ -1301,7 +1312,25 @@ function renderTimeline(data) {
   // Keep the initial viewport aligned after creation.
   paradigmTimelineInstance.setWindow(data.trendOptions.start, data.trendOptions.end, { animation: false });
   adjustmentTimelineInstance.setWindow(data.trendOptions.start, data.trendOptions.end, { animation: false });
+  scheduleTimelineAxisYearFormatting();
   scheduleDefaultTimelineRangeTitleLayout();
+}
+
+function scheduleTimelineAxisYearFormatting() {
+  requestAnimationFrame(function () {
+    [el.timelineTop, el.timelineBottom, el.timelineAdjustments].forEach(function (container) {
+      container.querySelectorAll(".vis-time-axis .vis-text").forEach(function (label) {
+        const rawYear = label.textContent.trim();
+        if (!/^-?\d+$/.test(rawYear)) {
+          return;
+        }
+        const year = Number(rawYear);
+        if (Math.abs(year) >= 10000) {
+          label.textContent = year.toLocaleString("en-US");
+        }
+      });
+    });
+  });
 }
 
 function formatDate(date) {
@@ -1314,12 +1343,12 @@ function formatDate(date) {
   const hasMonth = m !== 0 || d !== 1;
   const hasDay = d !== 1;
   if (hasDay) {
-    return y + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
+    return formatYearNumber(y) + "-" + String(m + 1).padStart(2, "0") + "-" + String(d).padStart(2, "0");
   }
   if (hasMonth) {
-    return y + "-" + String(m + 1).padStart(2, "0");
+    return formatYearNumber(y) + "-" + String(m + 1).padStart(2, "0");
   }
-  return String(y);
+  return formatYearNumber(y);
 }
 
 function displayStart(item) {
@@ -1851,7 +1880,7 @@ function neutralizeExportBackgroundImages(clonedDocument) {
     content.style.setProperty("position", "absolute", "important");
     content.style.setProperty("display", "block", "important");
     content.style.setProperty("top", "auto", "important");
-    content.style.setProperty("bottom", "18px", "important");
+    content.style.setProperty("bottom", "calc(100% - var(--trend-line-center-y))", "important");
     content.style.setProperty("left", "20px", "important");
     content.style.setProperty("width", "max-content", "important");
     content.style.setProperty("min-width", "0", "important");
@@ -1908,9 +1937,7 @@ function neutralizeExportBackgroundImages(clonedDocument) {
       labelLeft = Math.max(panelLeft, panelRight - contentBounds.width);
     }
 
-    const labelTop = Math.max(0, panelBounds.top - rangeBounds.top);
     content.style.setProperty("left", (labelLeft - rangeBounds.left) + "px", "important");
-    content.style.setProperty("top", labelTop + "px", "important");
   }
   }
 }
