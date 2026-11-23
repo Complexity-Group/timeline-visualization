@@ -513,10 +513,6 @@
       font-size: 2rem;
     }
 
-    .timeline-stage.is-exporting-image .timeline-part-label.paradigms {
-      font-size: 1.5rem;
-    }
-
     .timeline-stage.is-exporting-image .timeline-part-label.time {
       font-size: 2rem;
       flex-basis: 54px;
