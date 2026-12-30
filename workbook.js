@@ -35,15 +35,18 @@ function readSheetTable(workbook, sheetName, requiredHeaders) {
   const table = XLSX.utils.sheet_to_json(worksheet, {
     header: 1,
     raw: true,
-    blankrows: false,
+    blankrows: true,
     defval: null
   });
-  if (!table.length) {
+  // Blank rows are kept so that messages can name the row as the sheet shows it.
+  const headerPosition = table.findIndex((row) => row.some((cell) => !isBlankCell(cell)));
+  if (headerPosition === -1) {
     throw new Error(`Sheet "${sheetName}" is empty.`);
   }
+  const firstRowNumber = worksheet["!ref"] ? XLSX.utils.decode_range(worksheet["!ref"]).s.r + 1 : 1;
 
   const headerIndexes = new Map();
-  const headerRow = table[0] || [];
+  const headerRow = table[headerPosition];
   for (let index = 0; index < headerRow.length; index += 1) {
     const normalized = normalizeHeader(headerRow[index]);
     if (normalized && !headerIndexes.has(normalized)) {
@@ -57,7 +60,8 @@ function readSheetTable(workbook, sheetName, requiredHeaders) {
   }
 
   return {
-    rows: table.slice(1),
+    rows: table.slice(headerPosition + 1),
+    firstDataRowNumber: firstRowNumber + headerPosition + 1,
     columnIndex: (header) => headerIndexes.get(normalizeHeader(header))
   };
 }
@@ -100,7 +104,7 @@ function parseTimelineSheet(workbook) {
   return { title, startYear, endYear, increment };
 }
 
-function parseDataSheet(workbook, sheetName) {
+function parseDataSheet(workbook, sheetName, skippedRows) {
   const table = readSheetTable(workbook, sheetName, DATA_REQUIRED_HEADERS);
   const yearIndex = table.columnIndex("Year");
   const eventIndex = table.columnIndex("Event");
@@ -119,19 +123,18 @@ function parseDataSheet(workbook, sheetName) {
     }
 
     const startYear = toInteger(rawYear);
-    if (startYear === null) {
-      throw new Error(`Sheet "${sheetName}" has an invalid Start Yr near data row ${index + 2}.`);
-    }
-    if (!event) {
-      throw new Error(`Sheet "${sheetName}" has an empty Events value near data row ${index + 2}.`);
+    if (startYear === null || !event) {
+      // One mistyped row must not hide the whole chart.
+      const reason = startYear !== null
+        ? "no event"
+        : (isBlankCell(rawYear) ? "no year" : `year "${String(rawYear).trim()}"`);
+      skippedRows.push(`${sheetName}, row ${table.firstDataRowNumber + index} (${reason})`);
+      continue;
     }
 
     events.push({ startYear, event, paradigm, adjustment });
   }
 
-  if (!events.length) {
-    throw new Error(`Sheet "${sheetName}" has no usable event rows.`);
-  }
   return events;
 }
 
@@ -142,14 +145,20 @@ export function parseWorkbookData(workbook) {
 
   const timeline = parseTimelineSheet(workbook);
   const tabs = new Map();
+  const skippedRows = [];
   for (const sheetName of workbook.SheetNames) {
     if (sheetName !== TIMELINE_SHEET_NAME) {
-      tabs.set(sheetName, parseDataSheet(workbook, sheetName));
+      const events = parseDataSheet(workbook, sheetName, skippedRows);
+      if (events.length) {
+        tabs.set(sheetName, events);
+      } else {
+        skippedRows.push(`${sheetName} (no usable rows)`);
+      }
     }
   }
 
   if (!tabs.size) {
-    throw new Error("Workbook does not contain any data sheets.");
+    throw new Error("Workbook does not contain any usable data sheets.");
   }
-  return { timeline, tabs };
+  return { timeline, tabs, skippedRows };
 }

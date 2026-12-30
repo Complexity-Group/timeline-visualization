@@ -34,7 +34,13 @@ let currentParadigmOptions = null;
 let currentAdjustmentOptions = null;
 let pendingInitialWindow = null;
 let isExportingImage = false;
+let lastLoadFailed = false;
+let modalReturnFocus = null;
 let activeExportWindow = null;
+let currentExportWindow = null;
+let baseTimeAxisStep = 25;
+let appliedTimeAxisStep = null;
+let timeAxisStepIsSettled = false;
 let paradigmRenderedHeightCorrection = 0;
 let paradigmHeightFitGeneration = 0;
 
@@ -86,7 +92,7 @@ let isFullscreen = false;
 let fullscreenTransitionTimer = null;
 
 function setLoadingState(message) {
-  el.status.classList.remove("hidden", "error");
+  el.status.classList.remove("hidden", "error", "note");
   el.spinner.classList.remove("hidden");
   el.statusText.textContent = message;
   el.skeleton.classList.remove("hidden");
@@ -97,13 +103,15 @@ function setLoadingState(message) {
 function setReadyState(message) {
   el.status.classList.remove("error");
   el.spinner.classList.add("hidden");
-  el.statusText.textContent = message;
+  el.statusText.textContent = message || "";
+  el.status.classList.toggle("note", Boolean(message));
   el.skeleton.classList.add("hidden");
   el.timelineTitle.classList.remove("hidden");
   el.timelineChartArea.classList.remove("hidden");
 }
 
 function setErrorState(message) {
+  lastLoadFailed = true;
   el.status.classList.remove("hidden");
   el.status.classList.add("error");
   el.spinner.classList.add("hidden");
@@ -111,6 +119,15 @@ function setErrorState(message) {
   el.skeleton.classList.add("hidden");
   el.timelineTitle.classList.add("hidden");
   el.timelineChartArea.classList.add("hidden");
+}
+
+function describeSkippedRows(skippedRows) {
+  if (!skippedRows.length) {
+    return "";
+  }
+  const shown = skippedRows.slice(0, 2).join("; ");
+  const more = skippedRows.length > 2 ? "; and " + (skippedRows.length - 2) + " more" : "";
+  return "Not shown, please check the sheet: " + shown + more + ".";
 }
 
 async function fetchWorkbook(config) {
@@ -558,17 +575,18 @@ function buildTimelineData(workbookData, config) {
       stack: false,
       stackSubgroups: true,
       start: timelineStart,
-      end: timelineEnd,
+      end: endWithBuffer,
       height: Math.max(timeline.paradigmSubgroups.size * SECONDARY_ROW_HEIGHT, SECONDARY_ROW_HEIGHT)
     },
     adjustmentOptions: {
       stack: false,
       stackSubgroups: true,
       start: timelineStart,
-      end: timelineEnd,
+      end: endWithBuffer,
       height: Math.max(timeline.adjustmentSubgroups.size * SECONDARY_ROW_HEIGHT, SECONDARY_ROW_HEIGHT)
         + TREND_TIME_AXIS_HEIGHT
     },
+    exportWindow: { start: timelineStart, end: timelineEnd },
     timeAxisStep: workbookData.timeline.increment,
     eventRowCount
   };
@@ -690,6 +708,7 @@ function buildTrendItemTemplate(item) {
 
   const wrapper = document.createElement("span");
   wrapper.className = "trend-content";
+  wrapper.dataset.itemId = String(item.id);
 
   const exportLine = document.createElement("span");
   exportLine.className = "trend-export-line";
@@ -723,6 +742,7 @@ function buildParadigmItemTemplate(item) {
 
   const wrapper = document.createElement("span");
   wrapper.className = "paradigm-title-text";
+  wrapper.dataset.itemId = String(item.id);
   const exportLine = document.createElement("span");
   exportLine.className = "trend-export-line";
   exportLine.setAttribute("aria-hidden", "true");
@@ -938,6 +958,7 @@ function refreshVisibleTimelines() {
       const topWindow = trendTimelineInstance.getWindow();
       paradigmTimelineInstance.setWindow(topWindow.start, topWindow.end, { animation: false });
       adjustmentTimelineInstance.setWindow(topWindow.start, topWindow.end, { animation: false });
+      updateTimeAxisStep();
       scheduleInitialTopTimelineScroll();
       scheduleParadigmTimelineContentFit();
     });
@@ -982,6 +1003,49 @@ function anchorTrendEndpointYears() {
   }
 }
 
+function getItemForRange(range) {
+  const content = range.querySelector("[data-item-id]");
+  const itemId = content ? content.dataset.itemId : "";
+  return trendItemsById.get(itemId) || paradigmItemsById.get(itemId) || adjustmentItemsById.get(itemId) || null;
+}
+
+function makeRangeOperableByKeyboard(range) {
+  if (range.hasAttribute("tabindex")) {
+    return;
+  }
+  const item = getItemForRange(range);
+  if (!item) {
+    return;
+  }
+  range.setAttribute("tabindex", "0");
+  range.setAttribute("role", "button");
+  range.setAttribute("aria-haspopup", "dialog");
+  range.setAttribute("aria-label", item.titleText + ", " + item.startRaw + " to " + item.endRaw + ". Show events");
+}
+
+function openRangeWithKeyboard(event) {
+  if (event.key !== "Enter" && event.key !== " ") {
+    return;
+  }
+  const range = event.target.closest(".vis-item.vis-range");
+  const item = range ? getItemForRange(range) : null;
+  if (item) {
+    event.preventDefault();
+    showItemModal(item);
+  }
+}
+
+function undoFocusScroll(event) {
+  // Browsers scroll a focused element into view, also inside the panels that
+  // vis-timeline positions itself, which would shift bars away from the axis.
+  let node = event.target.parentElement;
+  while (node && node !== event.currentTarget.parentElement) {
+    node.scrollLeft = 0;
+    node.scrollTop = 0;
+    node = node.parentElement;
+  }
+}
+
 function unwrapDefaultTimelineRangeContent() {
   const rangeCollections = [
     [el.timelineTop, ".vis-item.trend-range"],
@@ -1011,6 +1075,7 @@ function unwrapDefaultTimelineRangeContent() {
         clickTarget.setAttribute("aria-hidden", "true");
         range.appendChild(clickTarget);
       }
+      makeRangeOperableByKeyboard(range);
     }
   }
 }
@@ -1224,6 +1289,7 @@ function indexTimelineItems(trendItems, paradigmItems, adjustmentItems) {
 }
 
 function renderTimeline(data) {
+  timeAxisStepIsSettled = false;
   currentTrendItems = data.trendItems;
   currentParadigmItems = data.paradigmItems;
   currentAdjustmentItems = data.adjustmentItems;
@@ -1231,6 +1297,9 @@ function renderTimeline(data) {
   currentTrendOptions = data.trendOptions;
   currentParadigmOptions = data.paradigmOptions;
   currentAdjustmentOptions = data.adjustmentOptions;
+  currentExportWindow = data.exportWindow;
+  baseTimeAxisStep = data.timeAxisStep || 25;
+  appliedTimeAxisStep = baseTimeAxisStep;
   paradigmRenderedHeightCorrection = 0;
   paradigmHeightFitGeneration += 1;
   lastAppliedTimelineHeights = null;
@@ -1244,7 +1313,11 @@ function renderTimeline(data) {
     adjustmentHeight: initialHeight
   });
 
-  const trendItems = new vis.DataSet(data.trendItems);
+  // The chart shows one bar per sheet. Single events appear only in the list
+  // that a bar opens, so they are not drawn.
+  const trendItems = new vis.DataSet(data.trendItems.filter(function (item) {
+    return item.type === "range";
+  }));
   const trendGroups = new vis.DataSet(data.trendGroups);
   const paradigmItems = new vis.DataSet(data.paradigmItems);
   const paradigmGroups = new vis.DataSet(data.paradigmGroups);
@@ -1275,6 +1348,7 @@ function renderTimeline(data) {
   trendTimelineInstance.on("changed", scheduleTrendEndpointAnchoring);
   trendTimelineInstance.on("rangechanged", function () {
     updateShareUrl();
+    updateTimeAxisStep();
     scheduleTimelineAxisYearFormatting();
     scheduleTrendEndpointAnchoring();
   });
@@ -1316,8 +1390,54 @@ function renderTimeline(data) {
   scheduleDefaultTimelineRangeTitleLayout();
 }
 
+function getReadableTimeAxisStep() {
+  const panel = el.timelineTop.querySelector(".vis-panel.vis-center");
+  const range = trendTimelineInstance.getWindow();
+  const startYear = range.start.getFullYear();
+  const endYear = range.end.getFullYear();
+  const yearsShown = (range.end - range.start) / (365.25 * 24 * 60 * 60 * 1000);
+  if (!panel || panel.clientWidth <= 0 || yearsShown <= 0) {
+    return baseTimeAxisStep;
+  }
+
+  // Room for the longest year, at about 9px a character, and a gap.
+  const longestLabel = Math.max(formatYearNumber(startYear).length, formatYearNumber(endYear).length);
+  const minimumWidth = longestLabel * 9 + 12;
+  const pixelsPerYear = panel.clientWidth / yearsShown;
+  let step = baseTimeAxisStep;
+  while (step * pixelsPerYear < minimumWidth && step < yearsShown) {
+    step *= 2;
+  }
+  return step;
+}
+
+function updateTimeAxisStep() {
+  // vis-timeline keeps a chart hidden until its first drawing is done, and
+  // changing options before that can leave it hidden for good.
+  const instances = [trendTimelineInstance, paradigmTimelineInstance, adjustmentTimelineInstance];
+  if (isExportingImage || !instances.every((instance) => instance && instance.initialDrawDone)) {
+    return;
+  }
+  timeAxisStepIsSettled = true;
+  setTimeAxisStep(getReadableTimeAxisStep());
+}
+
+function setTimeAxisStep(step) {
+  // The three charts share one step, so that their grid lines stay in line.
+  if (step === appliedTimeAxisStep) {
+    return;
+  }
+  appliedTimeAxisStep = step;
+  [trendTimelineInstance, paradigmTimelineInstance, adjustmentTimelineInstance].forEach(function (instance) {
+    instance.setOptions({ timeAxis: { scale: "year", step } });
+  });
+}
+
 function scheduleTimelineAxisYearFormatting() {
   requestAnimationFrame(function () {
+    if (!timeAxisStepIsSettled) {
+      updateTimeAxisStep();
+    }
     [el.timelineTop, el.timelineBottom, el.timelineAdjustments].forEach(function (container) {
       container.querySelectorAll(".vis-time-axis .vis-text").forEach(function (label) {
         const rawYear = label.textContent.trim();
@@ -1432,8 +1552,11 @@ function showEventsModal(title, events, emptyMessage) {
     el.modalBody.innerHTML = html;
   }
 
+  modalReturnFocus = document.activeElement;
   el.modalOverlay.classList.remove("hidden");
+  el.modalBody.scrollTop = 0;
   document.body.style.overflow = "hidden";
+  el.modalClose.focus();
 }
 
 function showTrendModal(trendTitle, subgroup) {
@@ -1453,9 +1576,24 @@ function showAdjustmentModal(adjustmentTitle) {
   showEventsModal(adjustmentTitle, events, "No events recorded for this adjustment.");
 }
 
+function showItemModal(item) {
+  const title = item.titleText || item.content;
+  if (item.group === PARADIGM_GROUP_ID) {
+    showParadigmModal(title);
+  } else if (item.group === ADJUSTMENT_GROUP_ID) {
+    showAdjustmentModal(title);
+  } else {
+    showTrendModal(title, item.subgroup);
+  }
+}
+
 function hideModal() {
   el.modalOverlay.classList.add("hidden");
   document.body.style.overflow = "";
+  if (modalReturnFocus && modalReturnFocus.isConnected) {
+    modalReturnFocus.focus({ preventScroll: true });
+  }
+  modalReturnFocus = null;
 }
 
 function escapeHtml(text) {
@@ -1536,8 +1674,18 @@ el.modalOverlay.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  const modalIsOpen = !el.modalOverlay.classList.contains("hidden");
   if (event.key === "Escape") {
-    hideModal();
+    // One press closes one thing: the event list first, then full screen.
+    if (modalIsOpen) {
+      hideModal();
+    } else if (isFullscreen && !isExportingImage) {
+      setFullscreenMode(false);
+    }
+  } else if (event.key === "Tab" && modalIsOpen) {
+    // Keep the keyboard inside the open list: its close button and its text.
+    event.preventDefault();
+    (document.activeElement === el.modalClose ? el.modalBody : el.modalClose).focus();
   }
 });
 
@@ -1591,6 +1739,14 @@ function getShareButtons() {
 
 function getExportButtons() {
   return [el.exportBtn, el.exportBtnFs, el.exportBtnMobile].filter(Boolean);
+}
+
+function getControlsLockedDuringExport() {
+  return Array.from(el.tabs.querySelectorAll(".tab")).concat([
+    el.zoomInBtn, el.zoomOutBtn, el.resetZoomBtn, el.fullscreenBtn,
+    el.zoomInBtnFs, el.zoomOutBtnFs, el.resetZoomBtnFs, el.fullscreenBtnFs,
+    el.zoomInBtnMobile, el.zoomOutBtnMobile, el.resetZoomBtnMobile, el.fullscreenBtnMobile
+  ]);
 }
 
 function setButtonText(btn, text) {
@@ -1751,7 +1907,8 @@ function addExportSecondaryTimelineGridLines(clonedDocument) {
       gridLine.style.left = (linePositions[positionIndex] * 100) + "%";
       gridLayer.appendChild(gridLine);
     }
-    panel.appendChild(gridLayer);
+    // First in the panel, so that the labels are drawn over the lines.
+    panel.insertBefore(gridLayer, panel.firstChild);
   });
 }
 
@@ -1947,6 +2104,12 @@ async function exportTimelineAsJpeg() {
   const originalLabels = buttons.map(function (btn) { return btn.textContent; });
   let exportSucceeded = false;
   const originalChartScrollTop = el.timelineChartArea.scrollTop;
+  const originalWindow = trendTimelineInstance ? trendTimelineInstance.getWindow() : null;
+  // Changing the chart while it is being drawn would spoil the picture.
+  const lockedControls = getControlsLockedDuringExport();
+  forEachButton(lockedControls, function (btn) {
+    btn.disabled = true;
+  });
   forEachButton(buttons, function (btn) {
     btn.disabled = true;
     setButtonText(btn, "Exporting…");
@@ -1957,7 +2120,8 @@ async function exportTimelineAsJpeg() {
     await nextAnimationFrame();
 
     if (!trendTimelineInstance || !paradigmTimelineInstance || !adjustmentTimelineInstance ||
-        !currentTrendOptions || !currentParadigmOptions || !currentAdjustmentOptions) {
+        !currentTrendOptions || !currentParadigmOptions || !currentAdjustmentOptions ||
+        el.timelineChartArea.classList.contains("hidden")) {
       throw new Error("Timeline is not ready to export.");
     }
 
@@ -2033,10 +2197,11 @@ async function exportTimelineAsJpeg() {
     el.adjustmentShell.style.flex = "0 0 auto";
     el.adjustmentShell.style.height = (fullAdjustmentHeight + TIMELINE_CONTAINER_TOP_PADDING + ADJUSTMENT_CONTAINER_BOTTOM_PADDING) + "px";
 
-    const exportStart = new Date(currentParadigmOptions.start);
-    const exportEnd = new Date(currentParadigmOptions.end);
+    const exportStart = new Date(currentExportWindow.start);
+    const exportEnd = new Date(currentExportWindow.end);
     activeExportWindow = { start: exportStart, end: exportEnd };
 
+    setTimeAxisStep(baseTimeAxisStep);
     trendTimelineInstance.setOptions({
       height: (fullTrendHeight + TIMELINE_CONTAINER_TOP_PADDING) + "px",
       verticalScroll: false,
@@ -2197,7 +2362,10 @@ async function exportTimelineAsJpeg() {
         adjustmentTimelineInstance.redraw();
         await nextAnimationFrame();
         await nextAnimationFrame();
-        resetTimelineZoom(false);
+        if (originalWindow) {
+          setAllTimelineWindows(originalWindow);
+        }
+        updateTimeAxisStep();
         await nextAnimationFrame();
         anchorTrendEndpointYears();
       }
@@ -2205,6 +2373,9 @@ async function exportTimelineAsJpeg() {
     } finally {
       el.exportLoadingOverlay.classList.add("hidden");
       el.timelineStage.removeAttribute("aria-busy");
+      forEachButton(lockedControls, function (btn) {
+        btn.disabled = false;
+      });
     }
   }
   forEachButton(buttons, function (btn) {
@@ -2241,6 +2412,7 @@ function configIsValid(config) {
 
 async function loadAndRenderTimeline(forceRefresh) {
   const gen = ++loadGeneration;
+  lastLoadFailed = false;
 
   const config = TIMELINE_CONFIGS[activeTabKey];
   if (!configIsValid(config)) {
@@ -2248,9 +2420,7 @@ async function loadAndRenderTimeline(forceRefresh) {
     return;
   }
 
-  const t0 = performance.now();
   let workbookData;
-  let fromCache = false;
 
   if (forceRefresh) {
     delete tabCache[activeTabKey];
@@ -2258,7 +2428,6 @@ async function loadAndRenderTimeline(forceRefresh) {
 
   if (tabCache[activeTabKey]) {
     workbookData = tabCache[activeTabKey].workbookData;
-    fromCache = true;
   } else {
     setLoadingState("Loading Google Sheets workbook...");
 
@@ -2276,7 +2445,7 @@ async function loadAndRenderTimeline(forceRefresh) {
         return;
       }
       const msg = error && error.message ? error.message : "Unknown error";
-      setErrorState("Unable to load timeline: " + msg);
+      setErrorState("Unable to load timeline: " + msg + " Select the tab again to retry.");
       console.error(error);
       return;
     }
@@ -2290,7 +2459,6 @@ async function loadAndRenderTimeline(forceRefresh) {
     setLoadingState("Preparing timeline data...");
 
     const data = buildTimelineData(workbookData, config);
-    const elapsed = ((performance.now() - t0) / 1000).toFixed(1);
 
     if (data.trendItems.length + data.paradigmItems.length + data.adjustmentItems.length === 0) {
       setErrorState(config.label + " has no data yet.");
@@ -2305,10 +2473,10 @@ async function loadAndRenderTimeline(forceRefresh) {
 
     renderTimeline(data);
 
-    const source = fromCache ? " (cached)" : "";
-    // const message = "Timeline loaded in " + elapsed + "s" + source + ". Event rows: " + data.eventRowCount +
-    //     ". Items: " + (data.trendItems.length + data.paradigmItems.length) + ".";
-    setReadyState();
+    setReadyState(describeSkippedRows(workbookData.skippedRows));
+    if (workbookData.skippedRows.length) {
+      console.warn("Rows not shown:", workbookData.skippedRows);
+    }
     refreshVisibleTimelines();
   } catch (error) {
     const msg = error && error.message ? error.message : "Unknown error";
@@ -2318,6 +2486,12 @@ async function loadAndRenderTimeline(forceRefresh) {
     if (gen === loadGeneration) {
     }
   }
+}
+
+function setAllTimelineWindows(range) {
+  [trendTimelineInstance, paradigmTimelineInstance, adjustmentTimelineInstance].forEach(function (instance) {
+    instance.setWindow(range.start, range.end, { animation: false });
+  });
 }
 
 function zoomTimeline(amount) {
@@ -2331,11 +2505,11 @@ function zoomTimeline(amount) {
   }
 }
 
-function resetTimelineZoom(animate) {
-  if (!trendTimelineInstance) {
+function resetTimelineZoom() {
+  if (!trendTimelineInstance || !currentTrendOptions) {
     return;
   }
-  trendTimelineInstance.fit({ animation: animate !== false });
+  trendTimelineInstance.setWindow(currentTrendOptions.start, currentTrendOptions.end, { animation: true });
 }
 
 function updateFullscreenControl(button) {
@@ -2429,7 +2603,7 @@ el.tabs.addEventListener("click", function (event) {
     return;
   }
   const tabKey = tab.getAttribute("data-tab");
-  if (tabKey && tabKey !== activeTabKey) {
+  if (tabKey && (tabKey !== activeTabKey || lastLoadFailed)) {
     activateTab(tabKey);
   }
 });
@@ -2459,12 +2633,9 @@ bindControlGroup({
   fullscreen: el.fullscreenBtnMobile
 });
 
-document.addEventListener("keydown", function (event) {
-  if (event.key === "Escape") {
-    if (isFullscreen && el.modalOverlay.classList.contains("hidden")) {
-      setFullscreenMode(false);
-    }
-  }
+[el.timelineTop, el.timelineBottom, el.timelineAdjustments].forEach(function (container) {
+  container.addEventListener("keydown", openRangeWithKeyboard);
+  container.addEventListener("focusin", undoFocusScroll);
 });
 
 updateFullscreenButtonState();
@@ -2485,6 +2656,7 @@ function scheduleTimelineResize() {
       paradigmTimelineInstance.redraw();
       adjustmentTimelineInstance.redraw();
     }
+    updateTimeAxisStep();
     scheduleDefaultTimelineRangeTitleLayout();
     scheduleParadigmTimelineContentFit();
   });
