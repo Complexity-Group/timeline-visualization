@@ -1635,3 +1635,30 @@
         letter-spacing: 0;
       }
     }
+
+    /* Keyboard focus on a bar, and controls that wait for an export */
+    .vis-item.vis-range:focus {
+      outline: none;
+    }
+
+    .vis-item.vis-range:focus-visible > .range-click-target {
+      outline: 2.5px solid var(--accent);
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+
+    .tab:disabled {
+      opacity: 0.6;
+      cursor: progress;
+    }
+
+    /* On phones the status line is hidden unless it has something to say */
+    @media (max-width: 768px) {
+      .status.error,
+      .status.note {
+        display: flex;
+        padding: 0.35rem 0.15rem 0;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+      }
+    }
