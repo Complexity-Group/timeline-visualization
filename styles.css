@@ -28,13 +28,13 @@
       --shadow-md: 0 8px 28px rgba(34, 33, 29, 0.08);
       --header-h: auto;
       --radius: 0;
-      --font-sans: "Calibri Light", Calibri, Arial, sans-serif;
-      --font-serif: "Calibri Light", Calibri, Arial, sans-serif;
+      --font-sans: Manrope, system-ui, Arial, sans-serif;
+      --font-serif: Newsreader, Georgia, serif;
     }
 
     * {
       box-sizing: border-box;
-      font-family: "Calibri Light", Calibri, Arial, sans-serif;
+      font-family: var(--font-sans);
     }
 
     html, body {
@@ -1670,13 +1670,18 @@
   .timeline-stage:not(.is-exporting-image) .trend-end-year { left: calc(100% + 8px); padding-right: 0; transform: translateY(-12%); }
 }
 
-/* Whole chart in view on wider screens: one tight row per line, the name sitting on its line */
-.timeline-stage.is-fit { --fit-text: clamp(10px, calc(var(--row) - 4px), 16px); }
-.timeline-stage.is-fit .timeline-title { font-size: 16px; padding-block: 4px; margin: 0; }
+/* Wider screens: the chart is as tall as its rows, so it never scrolls inside itself */
+.timeline-stage.is-fit { --fit-text: 14px; }
+body > .widget:has(.is-fit):not(.is-fullscreen) { height: auto; min-height: 0; }
+.widget:has(.is-fit):not(.is-fullscreen) .timeline-stage { flex: none; height: auto; overflow: visible; }
+.widget.is-fullscreen .timeline-stage.is-fit { overflow: auto; }
+.timeline-stage.is-fit .timeline-title { font-size: 24px; font-weight: 500; padding-block: 8px; margin: 0; }
+.vis-item.paradigm-range, .vis-item.adjustment-range,
+.vis-item.paradigm-range .vis-item-content, .vis-item.adjustment-range .vis-item-content { font-family: var(--font-sans); }
 .is-fit .vis-item.trend-range,
 .is-fit .vis-item.paradigm-range,
 .is-fit .vis-item.adjustment-range {
-  --trend-line-center-y: calc(var(--row) - 2px);
+  --trend-line-center-y: calc(var(--row) - 3px);
   height: var(--row) !important;
   min-height: 0 !important;
   font-size: var(--fit-text);
@@ -1690,21 +1695,19 @@
   padding-block: 0 !important;
   font-size: var(--fit-text);
   line-height: 1;
+  position: absolute !important; top: 0; left: 0;
 }
-.is-fit .vis-item.trend-range .vis-item-content,
-.is-fit .vis-item.paradigm-range .vis-item-content,
-.is-fit .vis-item.adjustment-range .vis-item-content { position: absolute !important; top: 0; left: 0; }
 .is-fit .trend-title-text,
-.is-fit .paradigm-title-text { top: 0; line-height: 1; }
-.is-fit .vis-item.adjustment-range .vis-item-content { line-height: calc(var(--row) - 4px); }
+.is-fit .paradigm-title-text { top: 1px; line-height: 1.1; }
+.is-fit .vis-item.adjustment-range .vis-item-content { line-height: calc(var(--row) - 6px); }
 .is-fit .trend-start-year,
 .is-fit .trend-end-year { font-size: var(--fit-text); line-height: 1; transform: translateY(-65%); }
-.is-fit div.vis-time-axis.vis-foreground { height: 19px !important; }
-.is-fit div.vis-time-axis.vis-foreground .vis-text { font-size: 12px; padding-block: 2px; }
-.is-fit .timeline-part-label.vertical span { font-size: 11px; }
+.is-fit div.vis-time-axis.vis-foreground { height: 25px !important; }
+.is-fit div.vis-time-axis.vis-foreground .vis-text { font-size: 14px; padding-block: 3px; }
+.is-fit .timeline-part-label.vertical span { font-size: 13px; }
 /* Inside the project page the frame already has a heading, so give the room to the chart */
 .embed .widget-subtitle { display: none; }
-.is-fit .timeline-part-label.paradigms.vertical span { font-size: 9px; white-space: normal; text-align: center; line-height: 1.15; max-width: 90px; }
+.is-fit .timeline-part-label.paradigms.vertical span { font-size: 12px; white-space: normal; text-align: center; line-height: 1.15; max-width: 130px; }
 /* In the project page frame, keep all the controls on one row so the chart gets the height */
 @media (min-width: 769px) {
   .embed .chrome { display: flex; align-items: center; gap: 8px; padding-block: 6px; }
