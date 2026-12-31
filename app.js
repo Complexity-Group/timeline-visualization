@@ -527,7 +527,13 @@ function buildTimelineData(workbookData, config) {
 
   const span = timelineEnd.getTime() - timelineStart.getTime();
   const bufferFactor = window.innerWidth <= 768 ? 0.02 : 0.01;
-  const endWithBuffer = new Date(timelineEnd.getTime() + span * bufferFactor);
+  // On a narrow screen, the window ends late enough to leave room for the year after each line.
+  const chartWidth = Math.max((el.timelineStage.clientWidth || window.innerWidth) - 34, 200);
+  const latestEnd = Math.max(timelineStart.getTime(), ...timeline.trendItems
+    .map((item) => new Date(item.end).getTime()).filter(Number.isFinite));
+  const roomForYear = timelineStart.getTime()
+    + (latestEnd - timelineStart.getTime()) * chartWidth / (chartWidth - 46);
+  const endWithBuffer = new Date(Math.max(timelineEnd.getTime() + span * bufferFactor, roomForYear));
 
   const orderedTrendSubgroups = orderSubgroupsByStartDate(
     timeline.trendSubgroups,
@@ -628,7 +634,76 @@ function getAvailableTimelineHeight() {
   return Math.max(Math.floor(stageHeight - titleHeight), 2);
 }
 
+// On wider screens the whole chart is fitted into view by tightening its rows.
+const FIT_AXIS_HEIGHT = 20;
+const FIT_LAST_ROOM = 20; // the bottom chart starts its rows lower than the others
+const FIT_FIXED_HEIGHT = 44 + FIT_AXIS_HEIGHT + FIT_LAST_ROOM; // paddings and the time axis
+const FIT_MIN_ROW = 12;
+
+function getRowCounts() {
+  const count = (options, extra, rowHeight) => options && options.height
+    ? Math.max(Math.round((options.height - extra) / rowHeight), 1)
+    : 1;
+  return {
+    trend: count(currentTrendOptions, TREND_TIME_AXIS_HEIGHT, TREND_ROW_HEIGHT),
+    paradigm: count(currentParadigmOptions, 0, SECONDARY_ROW_HEIGHT),
+    adjustment: count(currentAdjustmentOptions, TREND_TIME_AXIS_HEIGHT, SECONDARY_ROW_HEIGHT)
+  };
+}
+
+function getFitRowHeight() {
+  if (window.innerWidth <= 768) {
+    el.timelineStage.classList.remove("is-fit");
+    return null;
+  }
+  el.timelineStage.classList.add("is-fit");
+  const rows = getRowCounts();
+  const titleHeight = el.timelineTitle.getBoundingClientRect().height;
+  const room = el.timelineStage.clientHeight - titleHeight - FIT_FIXED_HEIGHT;
+  const row = Math.floor(room / (rows.trend + rows.paradigm + rows.adjustment));
+  return Math.min(Math.max(row, FIT_MIN_ROW), TREND_ROW_HEIGHT);
+}
+
+function applyTimelineMargins(row) {
+  const fitted = row !== null;
+  trendTimelineInstance.setOptions({
+    margin: { item: { horizontal: 8, vertical: fitted ? 0 : 2 }, axis: fitted ? 2 : 14 }
+  });
+  [paradigmTimelineInstance, adjustmentTimelineInstance].forEach(function (instance) {
+    instance.setOptions({ margin: { item: { horizontal: 0, vertical: fitted ? 0 : 4 }, axis: 0 } });
+  });
+}
+
+// vis-timeline keeps each row's measured height until told that it has changed
+function remeasureTimelineItems() {
+  [trendTimelineInstance, paradigmTimelineInstance, adjustmentTimelineInstance].forEach(function (instance) {
+    if (instance && instance.itemSet) {
+      // Subgroup (row) heights otherwise only ever grow
+      Object.values(instance.itemSet.groups).forEach(function (group) {
+        Object.values(group.subgroups || {}).forEach(function (subgroup) { subgroup.height = 0; });
+      });
+      instance.itemSet.markDirty({ refreshItems: true });
+      instance.redraw();
+      // Second pass stacks the rows again, now that their new heights are known
+      Object.values(instance.itemSet.groups).forEach(function (group) { group.stackDirty = true; });
+      instance.redraw();
+    }
+  });
+}
+
 function calculateTimelineHeights(trendOptions) {
+  const row = getFitRowHeight();
+  if (row !== null) {
+    const rows = getRowCounts();
+    el.timelineStage.style.setProperty("--row", row + "px");
+    return {
+      row,
+      trendHeight: rows.trend * row + FIT_AXIS_HEIGHT + 4,
+      paradigmHeight: rows.paradigm * row,
+      adjustmentHeight: rows.adjustment * row + FIT_LAST_ROOM
+    };
+  }
+
   const requiredTrendHeight = Math.max(
     Math.round(trendOptions && trendOptions.height
       ? trendOptions.height
@@ -647,22 +722,14 @@ function calculateTimelineHeights(trendOptions) {
       : SECONDARY_ROW_HEIGHT),
     SECONDARY_ROW_HEIGHT
   );
-  const fixedShellHeight = requiredTrendHeight
-    + TIMELINE_CONTAINER_TOP_PADDING
-    + requiredParadigmHeight
-    + TIMELINE_CONTAINER_TOP_PADDING
-    + PARADIGM_CONTAINER_BOTTOM_PADDING
-    + TIMELINE_CONTAINER_TOP_PADDING
-    + ADJUSTMENT_CONTAINER_BOTTOM_PADDING;
-  const remainingAdjustmentHeight = Math.max(
-    Math.floor(getAvailableTimelineHeight() - fixedShellHeight),
-    0
-  );
-
   return {
+    row: null,
     trendHeight: requiredTrendHeight,
     paradigmHeight: requiredParadigmHeight,
-    adjustmentHeight: Math.max(requiredAdjustmentHeight, remainingAdjustmentHeight)
+    // Only as tall as its rows, so that no blank band is left underneath
+    adjustmentHeight: currentAdjustmentOptions
+      ? getRowCounts().adjustment * (SECONDARY_ROW_HEIGHT + 2) + 4
+      : requiredAdjustmentHeight
   };
 }
 
@@ -828,12 +895,14 @@ function applyTimelineHeights() {
     return false;
   }
   const heights = calculateTimelineHeights(currentTrendOptions);
-  const heightKey = heights.trendHeight + ":" + heights.paradigmHeight + ":" + heights.adjustmentHeight;
+  const heightKey = heights.row + ":" + heights.trendHeight + ":" + heights.paradigmHeight + ":" + heights.adjustmentHeight;
   if (lastAppliedTimelineHeights === heightKey) {
     return false;
   }
   lastAppliedTimelineHeights = heightKey;
   applyTimelineShellHeights(heights);
+  applyTimelineMargins(heights.row);
+  remeasureTimelineItems();
   trendTimelineInstance.setOptions({ height: (heights.trendHeight + TIMELINE_CONTAINER_TOP_PADDING) + "px" });
   paradigmTimelineInstance.setOptions({
     height: (heights.paradigmHeight + TIMELINE_CONTAINER_TOP_PADDING + PARADIGM_CONTAINER_BOTTOM_PADDING) + "px"
@@ -845,7 +914,7 @@ function applyTimelineHeights() {
 }
 
 function fitParadigmTimelineHeightToRenderedContent() {
-  if (isExportingImage || !paradigmTimelineInstance) {
+  if (isExportingImage || !paradigmTimelineInstance || el.timelineStage.classList.contains("is-fit")) {
     return false;
   }
 
@@ -1603,14 +1672,14 @@ function escapeHtml(text) {
 }
 
 const BADGE_PALETTE = [
-  { color: "#063a3f", bg: "#dceced", border: "#0b5f66" },
-  { color: "#1a4630", bg: "#e3f2ea", border: "#2f6f4e" },
-  { color: "#6b3420", bg: "#f6e8e0", border: "#a65d3f" },
-  { color: "#6b5114", bg: "#f7efd6", border: "#b0892c" },
-  { color: "#2c4068", bg: "#e6edf7", border: "#4f6fa8" },
-  { color: "#1f4b57", bg: "#dff1f5", border: "#3d7a8c" },
+  { color: "#004d31", bg: "#dbe8dc", border: "#006b45" },
+  { color: "#2b4663", bg: "#e2e6ea", border: "#45678c" },
+  { color: "#5c2c08", bg: "#eee0d4", border: "#8a4513" },
+  { color: "#5a440c", bg: "#efe7cc", border: "#98761c" },
+  { color: "#414b18", bg: "#e6e8d2", border: "#6b7a2e" },
+  { color: "#1f4b4b", bg: "#dbe7e5", border: "#3d7a7a" },
   { color: "#5a3544", bg: "#f4e6eb", border: "#8b5a6b" },
-  { color: "#374151", bg: "#eef0f3", border: "#6b7280" }
+  { color: "#3d3a33", bg: "#e3dfd4", border: "#6f6a5f" }
 ];
 
 function badgeColors(paradigm) {
@@ -2146,6 +2215,10 @@ async function exportTimelineAsJpeg() {
     el.exportLoadingOverlay.style.width = originalStageRect.width + "px";
     el.exportLoadingOverlay.style.height = originalStageRect.height + "px";
     isExportingImage = true;
+    // Exported images use the full-size rows
+    el.timelineStage.classList.remove("is-fit");
+    applyTimelineMargins(null);
+    lastAppliedTimelineHeights = null;
     el.timelineStage.classList.add("is-exporting-image");
     el.timelineStage.classList.toggle("is-mobile-export", isMobileExport);
 
