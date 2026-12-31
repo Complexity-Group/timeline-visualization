@@ -634,11 +634,10 @@ function getAvailableTimelineHeight() {
   return Math.max(Math.floor(stageHeight - titleHeight), 2);
 }
 
-// On wider screens the whole chart is fitted into view by tightening its rows.
-const FIT_AXIS_HEIGHT = 20;
+// On wider screens the chart takes the height its rows need instead of scrolling inside itself.
+const FIT_ROW = 22;
+const FIT_AXIS_HEIGHT = 26;
 const FIT_LAST_ROOM = 20; // the bottom chart starts its rows lower than the others
-const FIT_FIXED_HEIGHT = 44 + FIT_AXIS_HEIGHT + FIT_LAST_ROOM; // paddings and the time axis
-const FIT_MIN_ROW = 12;
 
 function getRowCounts() {
   const count = (options, extra, rowHeight) => options && options.height
@@ -657,11 +656,22 @@ function getFitRowHeight() {
     return null;
   }
   el.timelineStage.classList.add("is-fit");
-  const rows = getRowCounts();
-  const titleHeight = el.timelineTitle.getBoundingClientRect().height;
-  const room = el.timelineStage.clientHeight - titleHeight - FIT_FIXED_HEIGHT;
-  const row = Math.floor(room / (rows.trend + rows.paradigm + rows.adjustment));
-  return Math.min(Math.max(row, FIT_MIN_ROW), TREND_ROW_HEIGHT);
+  return FIT_ROW;
+}
+
+// Inside another page of this site, make the frame as tall as the timeline
+function sizeHostFrame() {
+  let frame = null;
+  try { frame = window.frameElement; } catch (error) { return; }
+  const widget = document.getElementById("widgetRoot");
+  if (!frame || !widget || isExportingImage) return;
+  const fitted = el.timelineStage.classList.contains("is-fit") && !widget.classList.contains("is-fullscreen");
+  const height = fitted ? Math.ceil(widget.getBoundingClientRect().height) + "px" : "";
+  if (frame.style.height !== height) frame.style.height = height;
+}
+
+if (window.ResizeObserver) {
+  new ResizeObserver(sizeHostFrame).observe(document.getElementById("widgetRoot"));
 }
 
 function applyTimelineMargins(row) {
