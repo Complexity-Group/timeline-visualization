@@ -19,15 +19,15 @@
 @media(min-width:861px) and (max-width:1100px){.site nav a{min-width:0;padding:0 14px}}
 @media(max-width:860px){.site{height:105px}.site-in{flex-direction:column;height:104px;border-right:1px solid var(--rule)}.site-logo{height:61px;flex:none}.site nav{border-top:1px solid var(--rule);height:42px}.site nav a{flex:auto;min-width:0;padding:0 6px;font-size:.78rem}.site nav a:first-child{border-left:0}.site nav a:nth-child(5){border-right:0}.site nav .give{position:absolute;right:0;top:0;height:61px;padding:0 20px;border:0}}
 @media(max-width:700px){.site-in{--edge:12px}.site-logo{padding-left:12px}}
-@media(max-width:400px){.site nav a:not(.give){padding:0 3px;font-size:min(.78rem,3.3vw)}}
+@media(max-width:400px){.site nav a:not(.give){padding:0 3px;font-size:.75rem}}
 @media(max-height:480px){.site{position:relative}}
 @media print{.site,.site-skip{display:none}}
 .site *{font-family:var(--sans)}.site .site-logo,.site .site-logo *{font-family:var(--serif)}
 /* Home page body color; the chart fills the window and the footer follows it */
 html,body{height:auto;overflow:auto}body{background:#ebe8e1}
-body>.widget{position:relative;height:calc(100vh - 63px);height:calc(100dvh - 63px);min-height:480px}
+body>main>.widget{position:relative;height:calc(100vh - 63px);height:calc(100dvh - 63px);min-height:480px}
 .widget .mobile-zoom-floating{position:absolute}
-@media(max-width:860px){body>.widget{height:calc(100vh - 105px);height:calc(100dvh - 105px)}}
+@media(max-width:860px){body>main>.widget{height:calc(100vh - 105px);height:calc(100dvh - 105px)}}
 body:has(.widget.is-fullscreen) .site,body:has(.widget.is-fullscreen) .cgf{display:none}
 
 .site-menu{display:none}
@@ -47,7 +47,7 @@ body:has(.widget.is-fullscreen) .site,body:has(.widget.is-fullscreen) .cgf{displ
 .site>.site-in>nav{height:56px;border:0}
 .site>.site-in>nav a:not(.give){display:none}
 .site>.site-in>nav .give{position:static;height:56px;padding:0 16px}
-body>.widget{height:calc(100vh - 57px);height:calc(100dvh - 57px)}
+body>main>.widget{height:calc(100vh - 57px);height:calc(100dvh - 57px)}
 }
 
 /* The footer of the Complexity Group home page */
@@ -73,4 +73,4 @@ body>.widget{height:calc(100vh - 57px);height:calc(100dvh - 57px)}
 .cgf{margin-top:0}
 /* Inside a frame on another page: the timeline only */
 .embed .site,.embed .site-skip,.embed .cgf{display:none}
-html.embed,.embed body{height:100%;overflow:hidden}.embed body>.widget{height:100vh;height:100dvh;min-height:0}
+html.embed,.embed body{height:100%;overflow:hidden}.embed body>main>.widget{height:100vh;height:100dvh;min-height:0}
