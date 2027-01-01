@@ -90,9 +90,19 @@
       min-width: 0;
     }
 
+    .page-title {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
     .brand-kicker {
       margin: 0 0 0.15rem;
-      font-size: 0.68rem;
+      font-size: 0.75rem;
       font-weight: 600;
       letter-spacing: 0.12em;
       text-transform: uppercase;
@@ -1672,7 +1682,7 @@
 
 /* Wider screens: the chart is as tall as its rows, so it never scrolls inside itself */
 .timeline-stage.is-fit { --fit-text: 14px; }
-body > .widget:has(.is-fit):not(.is-fullscreen) { height: auto; min-height: 0; }
+body>main>.widget:has(.is-fit):not(.is-fullscreen) { height: auto; min-height: 0; }
 .widget:has(.is-fit):not(.is-fullscreen) .timeline-stage { flex: none; height: auto; overflow: visible; }
 .widget.is-fullscreen .timeline-stage.is-fit { overflow: auto; }
 .timeline-stage.is-fit .timeline-title { font-size: 24px; font-weight: 500; padding-block: 8px; margin: 0; }
